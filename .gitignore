@@ -1,0 +1,4 @@
+# training runs (made by simple_snn.py, browsed with snn_stats.py)
+results/
+# Python's cache files
+__pycache__/
