@@ -9,28 +9,29 @@ Inputs: first all the ON neurons, then all the OFF neurons.
 """
 
 import numpy as np
+import torch
 
+import backend
 from .common import Encoding
 
 DELTA_THRESHOLD = 0.1
 DELTA_PATH = [(0, 1), (1, 0), (0, -1), (-1, 0)]   # right, down, left, up, repeat
 
 
-def encode(darkness, steps, rng):
-    d = np.atleast_2d(darkness)
-    size = int(round(np.sqrt(d.shape[1])))
+def encode(darkness, steps, gen):
+    d = darkness
+    size = int(round(d.shape[1] ** 0.5))
     frame = d.reshape(-1, size, size)
-    spikes = np.zeros((steps, d.shape[0], 2 * d.shape[1]), dtype=np.float32)
-    pos = np.array([0, 0])
-    previous = frame
-    for t in range(steps):
-        pos = pos + DELTA_PATH[t % len(DELTA_PATH)]
-        current = np.roll(frame, tuple(pos), axis=(1, 2))
-        change = (current - previous).reshape(d.shape[0], -1)
-        spikes[t, :, :d.shape[1]] = change > DELTA_THRESHOLD
-        spikes[t, :, d.shape[1]:] = change < -DELTA_THRESHOLD
+    # the path ends where it started, so the changes repeat every len(DELTA_PATH)
+    # steps: work out one round and repeat it
+    pos, previous, changes = (0, 0), frame, []
+    for dy, dx in DELTA_PATH:
+        pos = (pos[0] + dy, pos[1] + dx)
+        current = torch.roll(frame, shifts=pos, dims=(1, 2))
+        changes.append((current - previous).reshape(d.shape[0], -1))
         previous = current
-    return spikes
+    change = torch.stack(changes)[backend.arange(steps) % len(DELTA_PATH)]
+    return torch.cat([change > DELTA_THRESHOLD, change < -DELTA_THRESHOLD], dim=2).float()
 
 
 def fold(weights):

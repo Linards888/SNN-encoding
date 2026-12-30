@@ -30,8 +30,15 @@ LR = 0.5               # learning rate: how big each weight change is
 BATCH = 32             # pictures per weight change
 SEED = "snn"           # seed for the pictures and the spikes
 CHECK = 400            # training pictures used to measure accuracy after each epoch
-CHUNK = 250            # pictures simulated at once when testing (keeps memory low)
+CHUNK = 500            # pictures simulated at once (keeps memory low; copies learning
+                       #   together also count: CHUNK // BATCH copies at a time)
+
+# ---------- speed ----------
+DEVICE = "auto"        # where spikes and neurons are computed: "auto" = the graphics card (GPU)
+                       #   if PyTorch can use one, else the CPU; or force "cuda" or "cpu"
 
 # ---------- saving ----------
+SAVE_EVERY = 30        # while learning, write the networks to results/ at most every this many
+                       #   seconds (every epoch is still tested; stopping always saves)
 # every training run is saved in its own folder here, next to this file
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")

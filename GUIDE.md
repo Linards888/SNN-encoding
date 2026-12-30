@@ -58,11 +58,24 @@ much of the result is just luck.
 
 ## 2. How to run it
 
-Everything needs Python with NumPy, Pillow and matplotlib. On Fedora:
+Everything needs Python with NumPy, Pillow, matplotlib and PyTorch. On Fedora:
 
 ```bash
 sudo dnf install python3-numpy python3-matplotlib
 ```
+
+PyTorch does the heavy maths (making spikes, simulating the neurons,
+learning). With an NVIDIA graphics card it runs there, which is several times
+faster; without one it runs on the CPU. Get the install command for your
+computer from <https://pytorch.org/get-started/locally/> (pick a CUDA version
+for an NVIDIA card, or CPU). For example on Windows with an NVIDIA card:
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu130
+```
+
+When it starts it says where it runs, e.g. `on the GPU (NVIDIA GeForce RTX 3060
+Laptop GPU)`. Force one with `DEVICE` in `settings.py` (section 17).
 
 | command | what it does |
 |---|---|
@@ -529,17 +542,26 @@ inputs)`. Many pictures are simulated at once (a **batch**) using matrix
 multiplication.
 
 ```python
+current = spikes @ weights.T           # (50, pictures, 8): input to every neuron at every step
 v = zeros (pictures, 8)                # every neuron starts at 0
 for t in 0..49:
-    v = v * 0.9 + spikes[t] @ weights.T    # leak, then add the weights of inputs that spiked
+    v = v * 0.9 + current[t]               # leak, then add the weights of inputs that spiked
     peak = max(peak, v)                    # remember the highest potential
     fired = v >= 1.0
     counts += fired                         # count the spikes
     v[fired] = 0                            # reset neurons that fired
 ```
 
-`spikes[t] @ weights.T` (matrix multiplication) adds, for every output neuron,
-the weights of all inputs that spiked at step `t`. There is no **refractory
+`spikes @ weights.T` (matrix multiplication) adds, for every output neuron,
+the weights of all inputs that spiked at each step. The input doesn't depend
+on what the output neurons do, so this is done for all 50 steps at once
+before the loop: one big multiplication is much faster than 50 small ones.
+
+It runs with PyTorch on `backend.DEVICE` (the GPU when there is one; see
+`backend.py` below), takes NumPy arrays or tensors and returns tensors. It can
+also simulate several networks at once: weights `(copies, 8, inputs)` and
+spikes `(50, copies, pictures, inputs)` give counts `(copies, pictures, 8)`.
+That is how the copies of an encoding learn together (section 9). There is no **refractory
 period** (a neuron can fire on every step), so a neuron fires at most 50
 times per picture.
 
@@ -562,9 +584,9 @@ neuron).
 
 ### `predict(weights, darkness, steps, rng, encoding)`
 
-Encodes and simulates pictures in chunks of `CHUNK = 250` (encoding 800
+Encodes and simulates pictures in chunks of `CHUNK = 500` (encoding 2000
 pictures at once would need gigabytes of memory), and returns the guesses
-(`argmax` of the score) and the spike counts.
+(`argmax` of the score) and the spike counts as NumPy arrays.
 
 ### `accuracy(...)`
 
@@ -596,10 +618,13 @@ rule), the rule of the classic **perceptron**, applied to spike counts. It is
 backpropagation (there's only one layer, so nothing has to be passed back) and
 it isn't STDP (it uses counts, not spike timing). See the glossary for both.
 
-### The exact steps in `Learner.step()`
+### The exact steps in `CopyGroup.step()`
+
+All copies of one encoding learn at the same time (see `CopyGroup` below),
+so every array has an extra `copies` axis in front. For one copy it is:
 
 ```python
-idx    = the next 32 pictures in this epoch's shuffled order
+idx    = the next 32 pictures in this copy's shuffled order
 spikes = encode(pictures)                        # (50, 32, inputs)
 counts, peak = run_network(weights, spikes)       # (32, 8)
 right += how many were guessed right              # for "live train"
@@ -623,22 +648,54 @@ weights += lr × error.T @ drive / 32              # average over the batch
 
 ### The `Learner` class
 
-One network learning, one batch per call, so many networks can take turns
-and be stopped at any moment.
+One network: its weights, its order of pictures and its progress. The
+learning itself is done by the `CopyGroup` it belongs to.
 
 | part | what it is |
 |---|---|
 | `__init__` | makes the starting weights (random, see section 10), works out the goal |
-| `weights` | the `(8, inputs)` array being learned |
+| `w` | the `(8, inputs)` weights being learned, a tensor on the GPU (when there is one) |
+| `weights` | the same weights as a NumPy array, for saving and pictures |
 | `history` | one entry per finished epoch: `epoch, seconds, train, test, live_train` |
 | `start_epoch()` | shuffles the training pictures (a new random order every epoch) |
-| `step()` | learns from one batch, returns how many pictures it used |
 | `epoch_done` | True when every picture of this epoch was used |
 | `progress` | how far through the epoch, 0..1 |
 | `live_train` | accuracy on this epoch's pictures, each measured *just before* learning from it |
 | `finish_epoch(train, test)` | adds the measured accuracies to the history |
 | `name` | `"rate #3"` (copy 3) or just `"rate"` with 1 copy |
 | `run` | the saved run, once saved (so later saves overwrite the same folder) |
+
+### The `CopyGroup` class: copies learning together
+
+One network is a tiny job (32 pictures, 8 neurons). A graphics card spends
+more time getting ready for a tiny job than doing it, so the copies of one
+encoding are stacked and done in one go: weights `(copies, 8, inputs)`,
+spikes `(50, copies, 32, inputs)`.
+
+Even then a batch is hundreds of small GPU operations, and Python can't hand
+them out as fast as the GPU finishes them. So on a GPU the first full batch is
+recorded as a **CUDA graph** (`_record`): a recording of all that GPU work that
+is then replayed with one command per batch. The recording always uses the same
+tensors (the weights, every copy's order of pictures and the position in it,
+`pos`, kept on the GPU), so each replay learns from the next batch; the random
+numbers still change every time. The smaller last batch of an epoch, and the
+CPU, run the normal way. `step()` also never waits for the GPU (except at the
+end of an epoch), so Python already prepares the next group while the GPU
+computes; the live score on screen can therefore be a few batches behind.
+
+Speed with 36 networks on an RTX 3060 laptop GPU: one epoch went from about
+33 s (NumPy on the CPU) to 1.8 s, and the GPU is busy most of the time.
+
+The copies still share nothing but the work: each keeps its own weights (its
+`Learner.w` is its slice of the stack), its own order of pictures and its own
+live score. The spikes of all copies come from one random generator per
+encoding. `seconds` in the history is each copy's share of the group's time.
+
+| part | what it is |
+|---|---|
+| `make_groups(learners)` | puts the learners of each encoding into one `CopyGroup` |
+| `step()` | every copy learns from its next batch (`CHUNK // BATCH` copies at a time, to fit in memory); returns how many pictures they used in all |
+| `epoch_done` | True when every copy has used every picture of this epoch |
 
 **Epoch** = one pass through all the training pictures. With 2000 pictures and
 batches of 32, that's 63 weight changes (the last batch has only 16 pictures).
@@ -721,7 +778,7 @@ Redrawn 4 times a second (`screen.timeout(250)`):
 Test accuracy of every rate copy after each epoch   (j/k chooses; ...)
  100% ┤
   ...   (chart)
-q stop and save   j/k choose network   saved after every epoch: python snn_stats.py
+q stop and save   j/k choose network   saved every 30 s: python snn_stats.py
 ```
 
 | column | meaning |
@@ -757,7 +814,9 @@ error message).
 ## 12. Testing and measuring a network (`results.evaluate`)
 
 After every epoch (and once more at the end) every network is tested. Testing
-never changes the weights.
+never changes the weights. The results are written to `results/` at most every
+`SAVE_EVERY` (30) seconds while learning, because writing 36 networks takes
+longer than an epoch on a GPU, and always when you stop.
 
 | stat | how it's measured | what it tells you |
 |---|---|---|
@@ -990,7 +1049,8 @@ window):
    Then it shows e.g. `→ 36 networks (9 encodings × 4 copies) · until you press q`.
 4. **Make the pictures** (`make_data`).
 5. **Make every network** (`learn`): 9 encodings × copies `Learner`s, each
-   with its own random generator, then `Trainer` + `watch`.
+   with its own random generator, then `Trainer` (which puts the copies of
+   each encoding into a `CopyGroup`) + `watch`.
 6. After stopping: how long it learned, the **best copy of each encoding**,
    the table of **all networks** with **how far apart the copies ended up**.
 7. Draw the PNGs for every network (skipped with `--no-plots`).
@@ -1041,7 +1101,9 @@ pictures.
 | `BATCH` | 32 | pictures per weight change |
 | `SEED` | `"snn"` | seed for the pictures and spikes |
 | `CHECK` | 400 | training pictures used to measure train accuracy after each epoch |
-| `CHUNK` | 250 | pictures simulated at once when testing (saves memory) |
+| `CHUNK` | 500 | pictures simulated at once (saves memory); while learning, `CHUNK // BATCH` copies at a time |
+| `DEVICE` | `"auto"` | where the maths runs: `"auto"` = the GPU if PyTorch can use one, else the CPU; or `"cuda"` / `"cpu"` |
+| `SAVE_EVERY` | 30 | while learning, write to `results/` at most every this many seconds (stopping always saves) |
 | `RESULTS_DIR` | `results/` | where everything is saved |
 
 Settings that belong to one encoding are in that encoding's file:
@@ -1055,15 +1117,16 @@ Settings that belong to one encoding are in that encoding's file:
 
 | file | lines | functions and classes |
 |---|---|---|
-| `settings.py` | 37 | only constants (section 17) |
+| `settings.py` | 44 | only constants (section 17) |
+| `backend.py` | 64 | `DEVICE`, `describe`, `tensor`, `numpy`, `generator`, `rand`, `arange`: where the maths runs (GPU or CPU) and moving arrays there and back |
 | `shape_seeds.py` | 303 | `splitmix64`, `rotl`, `Xoroshiro128pp` (`next_u64`, `random`, `uniform`, `randint`, `choice`), `parse_seed`, `child_seed`, `seed_name`, `polygon_points`, `rotated_box`, `make_shape`, `random_colour`, `render`, `main`, `next_number`, `open_file` |
 | `data.py` | 51 | `image_to_darkness`, `load_picture`, `make_dataset` |
 | `spike_encodings/common.py` | 32 | `Encoding`, `intensities` |
 | `spike_encodings/__init__.py` | 44 | `ENCODINGS`, `encode`, `pixel_view`, `describe` |
 | `spike_encodings/<name>.py` | 18–44 each | `encode` (and `fold` for population and delta), `ENCODING` |
-| `network.py` | 63 | `run_network`, `score`, `predict`, `accuracy` |
-| `learning.py` | 98 | `wanted_spikes`, `Learner` |
-| `live.py` | 248 | `Trainer`, `status_line`, `table_lines`, `chart`, `dashboard`, `plain`, `watch` |
+| `network.py` | 73 | `run_network`, `score`, `predict`, `accuracy` |
+| `learning.py` | 228 | `wanted_spikes`, `Learner`, `CopyGroup`, `make_groups` |
+| `live.py` | 258 | `Trainer`, `status_line`, `table_lines`, `chart`, `dashboard`, `plain`, `watch` |
 | `results.py` | 191 | `evaluate`, `save_run`, `is_live`, `group_of`, `flat`, `write_csv`, `write_run_csv`, `write_summary_csv`, `load_runs`, `find_run`, `load_weights` |
 | `report.py` | 386 | `bar`, `grade`, `duration`, `copy_label`, `live`, `mixups`, `to_text`, `show`, `summary_lines`, `chart_lines`, `learning_lines`, `confusion_lines`, `shapes_lines`, `weights_lines`, `settings_lines`, `runs_lines`, `latest_per_encoding`, `group_lines`, `compare_lines`, `TABS` |
 | `tui.py` | 58 | `Painter` (`attr`, `put`) |
@@ -1513,8 +1576,9 @@ Not done; you stop by hand and the last weights are kept.
 **Event-driven simulation**: computing only when spikes happen instead of every
 step. Here every step is computed.
 
-**GPU**: a graphics card used to train networks fast. Everything here runs on
-the CPU with NumPy.
+**GPU**: a graphics card used to train networks fast. Here the spikes, the
+neurons and the learning run on it through PyTorch (CUDA, NVIDIA cards only)
+when there is one, else on the CPU. See `backend.py`.
 
 **Hebbian learning**: "neurons that fire together wire together": learning
 without a teacher.

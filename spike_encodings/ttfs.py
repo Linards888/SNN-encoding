@@ -4,20 +4,19 @@ A black pixel fires at step 0, a pixel at darkness ACTIVE fires near the end,
 and lighter pixels never fire.
 """
 
-import numpy as np
+import torch
 
+import backend
 import settings
 from .common import Encoding
 
 
-def encode(darkness, steps, rng):
-    d = np.atleast_2d(darkness)
-    spikes = np.zeros((steps,) + d.shape, dtype=np.float32)
+def encode(darkness, steps, gen):
+    d = darkness
     active = d > settings.ACTIVE
-    when = np.round((1.0 - d) / (1.0 - settings.ACTIVE) * (steps - 1)).astype(int)
-    b, i = np.nonzero(active)
-    spikes[when[b, i], b, i] = 1.0
-    return spikes
+    when = torch.round((1.0 - d) / (1.0 - settings.ACTIVE) * (steps - 1)).long()
+    # a spike at step t wherever t is that pixel's firing time (and the pixel is dark enough)
+    return ((backend.arange(steps)[:, None, None] == when) & active).float()
 
 
 ENCODING = Encoding("ttfs", "temporal", 1, 0.0,

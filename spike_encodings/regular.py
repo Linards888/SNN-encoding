@@ -5,19 +5,20 @@ counter passes a whole number. Pixels start at different points (golden ratio
 spacing) so they don't all fire on the same step.
 """
 
-import numpy as np
+import torch
 
+import backend
 from .common import Encoding, intensities
 
 GOLDEN = 0.6180339887
 
 
-def encode(darkness, steps, rng):
+def encode(darkness, steps, gen):
     r = intensities(darkness)
-    start = (np.arange(r.shape[1]) * GOLDEN) % 1.0
-    t = np.arange(steps + 1)[:, None, None]
-    counter = np.floor(t * r + start)
-    return (counter[1:] > counter[:-1]).astype(np.float32)
+    start = (backend.arange(r.shape[1]) * GOLDEN) % 1.0
+    t = backend.arange(steps + 1)[:, None, None]
+    counter = torch.floor(t * r + start)
+    return (counter[1:] > counter[:-1]).float()
 
 
 ENCODING = Encoding("regular", "rate", 1, 0.5,

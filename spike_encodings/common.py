@@ -2,8 +2,6 @@
 
 from collections import namedtuple
 
-import numpy as np
-
 import settings
 
 # Every encoding file makes one of these, called ENCODING:
@@ -13,8 +11,10 @@ import settings
 #   target_rate  how often the right output neuron should fire while learning
 #                (0 means "aim for a single spike")
 #   summary      one line saying what a pixel does
-#   encode       encode(darkness, steps, rng) -> spikes (steps, pictures, inputs)
-#                darkness is (pictures, pixels), 0 = white and 1 = black
+#   encode       encode(darkness, steps, gen) -> spikes (steps, pictures, inputs)
+#                darkness is (pictures, pixels), 0 = white and 1 = black, as a
+#                PyTorch tensor on backend.DEVICE (the GPU when there is one);
+#                gen makes the random numbers (backend.rand)
 #   fold         fold(weights) -> one weight per pixel, for pictures of the
 #                weights (leave out when there is one input per pixel)
 Encoding = namedtuple("Encoding", "name family channels target_rate summary encode fold",
@@ -27,6 +27,5 @@ def intensities(darkness):
     Used as a firing chance per step. Without it a big filled shape would send
     many more spikes than a thin outline and one set of weights can't fit both.
     """
-    darkness = np.atleast_2d(darkness)
-    total = darkness.sum(axis=1, keepdims=True)
-    return np.clip(darkness * settings.SPIKE_BUDGET / np.maximum(total, 1e-9), 0.0, 1.0)
+    total = darkness.sum(dim=1, keepdim=True)
+    return (darkness * settings.SPIKE_BUDGET / total.clamp_min(1e-9)).clamp(0.0, 1.0)

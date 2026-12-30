@@ -1,22 +1,3 @@
-"""Browse every saved training run in the terminal.
-
-Run:
-  python snn_stats.py                 open the browser
-  python snn_stats.py --list          just print the list of runs
-  python snn_stats.py --print         print every tab of the newest run
-  python snn_stats.py --print ttfs    ... of the newest ttfs run (or give a run id)
-  python snn_stats.py --compare       print the encoding comparison
-
-Keys in the browser (vim style)
-  everywhere     j / k down / up    r reload    q back (quits from the list)    Q quit
-  list of runs   l or Enter open    c compare encodings
-  one run        h / l previous / next tab (or 1-6)    n / N next / previous run
-  compare        l or Enter open that run    h back
-
-Runs are saved by simple_snn.py in the results/ folder. Runs that are still
-learning are marked ● live, and the screen updates by itself while they learn.
-"""
-
 import argparse
 import shutil
 import sys

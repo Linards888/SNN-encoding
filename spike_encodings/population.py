@@ -8,7 +8,9 @@ Inputs are laid out pixel by pixel: [p0n0, p0n1, p0n2, p0n3, p1n0, ...].
 """
 
 import numpy as np
+import torch
 
+import backend
 import settings
 from .common import Encoding
 
@@ -17,13 +19,21 @@ POP_CENTRES = np.linspace(0.0, 1.0, POP_NEURONS)   # darkness each one likes bes
 POP_WIDTH = 0.6 / (POP_NEURONS - 1)
 
 
-def encode(darkness, steps, rng):
-    d = np.atleast_2d(darkness)
-    tuning = np.exp(-((d[..., None] - POP_CENTRES) ** 2) / (2 * POP_WIDTH ** 2))
+def _centres(cache=[]):
+    """POP_CENTRES on backend.DEVICE, sent there once (sending it every batch makes the GPU wait)."""
+    if not cache:
+        cache.append(backend.tensor(POP_CENTRES))
+    return cache[0]
+
+
+def encode(darkness, steps, gen):
+    d = darkness
+    centres = _centres()
+    tuning = torch.exp(-((d[..., None] - centres) ** 2) / (2 * POP_WIDTH ** 2))
     tuning = tuning.reshape(d.shape[0], -1)
-    total = tuning.sum(axis=1, keepdims=True)
-    r = np.clip(tuning * settings.SPIKE_BUDGET * POP_NEURONS / total, 0.0, 1.0)
-    return (rng.random((steps,) + r.shape) < r).astype(np.float32)
+    total = tuning.sum(dim=1, keepdim=True)
+    r = (tuning * settings.SPIKE_BUDGET * POP_NEURONS / total).clamp(0.0, 1.0)
+    return (backend.rand(gen, (steps,) + r.shape) < r).float()
 
 
 def fold(weights):

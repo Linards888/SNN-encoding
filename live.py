@@ -17,6 +17,7 @@ import time
 import report
 import results
 import settings
+from learning import make_groups
 from spike_encodings import ENCODINGS
 
 SERIES_STYLES = ["cyan", "yellow", "magenta", "green", "blue", "red"]
@@ -25,6 +26,7 @@ SERIES_STYLES = ["cyan", "yellow", "magenta", "green", "blue", "red"]
 class Trainer:
     def __init__(self, learners, shapes, train_xy, test_xy, max_epochs, group, info):
         self.learners = learners
+        self.groups = make_groups(learners)      # copies of one encoding learn together
         self.shapes, self.train_xy, self.test_xy = shapes, train_xy, test_xy
         self.check_xy = (train_xy[0][:settings.CHECK], train_xy[1][:settings.CHECK])
         self.max_epochs, self.group, self.info = max_epochs, group, info
@@ -33,6 +35,7 @@ class Trainer:
         self.saved = 0              # networks saved after stopping
         self.pictures = 0           # pictures learned from, by all networks together
         self.started = time.time()
+        self.written = 0.0          # when the networks were last written to results/
         self.error = None
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -57,19 +60,24 @@ class Trainer:
                 for learner in self.learners:
                     learner.start_epoch()
                 while not self.stop.is_set():
-                    busy = [l for l in self.learners if not l.epoch_done]
+                    busy = [g for g in self.groups if not g.epoch_done]
                     if not busy:
                         break
-                    for learner in busy:              # one batch each, in turn
+                    for group in busy:                # one batch each, in turn
                         if self.stop.is_set():
                             break
-                        self.pictures += learner.step()
+                        self.pictures += group.step()
                 if self.stop.is_set():
                     break
                 self.state = "testing"
+                # every epoch is tested, but the files are written at most every
+                # SAVE_EVERY seconds: writing takes longer than a whole epoch on a GPU
+                write = time.time() - self.written >= settings.SAVE_EVERY
                 for learner in self.learners:
-                    self.save(learner, final=False)
-                results.write_summary_csv()
+                    self.save(learner, final=False, write=write)
+                if write:
+                    results.write_summary_csv()
+                    self.written = time.time()
             self.state = "saving"
             for i, learner in enumerate(self.learners):
                 self.save(learner, final=True)        # full test on all training pictures
@@ -79,13 +87,15 @@ class Trainer:
             self.error = e
         self.state = "done"
 
-    def save(self, learner, final):
-        """Test one network and save it to its results/ folder."""
+    def save(self, learner, final, write=True):
+        """Test one network and save it to its results/ folder (only test it when not write)."""
         train_xy = self.train_xy if final else self.check_xy
         stats, _ = results.evaluate(learner.weights, learner.encoding, self.shapes, train_xy,
                                     self.test_xy, learner.steps, learner.rng)
         if not final:
             learner.finish_epoch(stats["train_acc"], stats["test_acc"])
+        if not write:
+            return
         enc = ENCODINGS[learner.encoding]
         stats.update(
             encoding=learner.encoding, family=enc.family, summary=enc.summary,
@@ -191,7 +201,7 @@ def dashboard(screen, trainer):
             else:
                 keys = [("q", "bold"), (" stop and save   ", "dim"), ("j/k", "bold"),
                         (" choose network   ", "dim"),
-                        ("saved after every epoch: python snn_stats.py", "dim")]
+                        (f"saved every {settings.SAVE_EVERY:g} s: python snn_stats.py", "dim")]
             paint.put(height - 1, keys)
             screen.refresh()
             if trainer.state == "done":

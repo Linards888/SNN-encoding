@@ -5,14 +5,12 @@ for their first layer, so it is a good baseline to compare the real spike
 codes against.
 """
 
-import numpy as np
-
 from .common import Encoding, intensities
 
 
-def encode(darkness, steps, rng):
-    r = intensities(darkness).astype(np.float32)
-    return np.broadcast_to(r, (steps,) + r.shape).copy()
+def encode(darkness, steps, gen):
+    r = intensities(darkness)
+    return r.expand((steps,) + r.shape)       # the same values every step, without copying
 
 
 ENCODING = Encoding("direct", "analog", 1, 0.5,

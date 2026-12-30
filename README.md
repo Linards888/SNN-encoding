@@ -2,7 +2,7 @@
 
 **Everything is explained in [GUIDE.md](GUIDE.md)**: every file, function, encoding, setting, result and term.
 
-A small spiking neural network (plain NumPy) that learns to recognise 8 shapes,
+A small spiking neural network (NumPy + PyTorch, on the graphics card if there is one) that learns to recognise 8 shapes,
 with 9 different ways of turning a picture into spikes.
 
 ## Run it
@@ -20,7 +20,7 @@ the time steps. Press Enter to keep the value in [brackets] (from `settings.py`)
 
 While they learn you see every network live: how far through the epoch it is,
 its accuracy right now, its test accuracy after each epoch and a chart.
-Every network is saved after each epoch, so `snn_stats.py` shows them live too.
+Every network is saved every 30 seconds while learning (and when you stop), so `snn_stats.py` shows them live too.
 
 All the raw data is saved as CSV as well:
 
@@ -33,7 +33,10 @@ All the raw data is saved as CSV as well:
 | `results/<run>/confusion.csv` | which shape was guessed for which |
 | `results/<run>/weights.csv` | every weight (one row per output neuron) |
 
-Needs NumPy, Pillow and matplotlib (`sudo dnf install python3-numpy python3-matplotlib`).
+Needs NumPy, Pillow and matplotlib (`sudo dnf install python3-numpy python3-matplotlib`)
+and PyTorch: get the command from https://pytorch.org/get-started/locally/ (pick CUDA for
+an NVIDIA graphics card, e.g. `pip install torch --index-url https://download.pytorch.org/whl/cu130`;
+or CPU without one). It runs on the GPU when it can (`DEVICE` in `settings.py`).
 
 ## Files
 
@@ -43,6 +46,7 @@ Needs NumPy, Pillow and matplotlib (`sudo dnf install python3-numpy python3-matp
 | `shape_seeds.py` | draws the shape pictures from seeds |
 | `data.py` | pictures → darkness numbers (the data set) |
 | `spike_encodings/` | one file per encoding: darkness numbers → spikes |
+| `backend.py` | where the maths runs: the GPU (PyTorch + CUDA) if there is one, else the CPU |
 | `network.py` | the leaky integrate-and-fire neurons and how the answer is picked |
 | `learning.py` | how the weights are trained |
 | `live.py` | the live screen while networks learn (q stops and saves) |

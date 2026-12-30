@@ -4,14 +4,13 @@ Each step, each pixel fires with chance = its intensity, so darker pixels fire
 more often, but exactly when is random.
 """
 
-import numpy as np
-
+import backend
 from .common import Encoding, intensities
 
 
-def encode(darkness, steps, rng):
+def encode(darkness, steps, gen):
     r = intensities(darkness)
-    return (rng.random((steps,) + r.shape) < r).astype(np.float32)
+    return (backend.rand(gen, (steps,) + r.shape) < r).float()
 
 
 ENCODING = Encoding("rate", "rate", 1, 0.5,

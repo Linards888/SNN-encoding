@@ -2,6 +2,7 @@
 
 import numpy as np
 
+import backend
 import settings
 from network import run_network, score
 from spike_encodings import encode, pixel_view
@@ -38,6 +39,8 @@ def plot_raster(weights, darkness, label, shapes, steps, rng, path, encoding):
     spikes = encode(darkness, steps, rng, encoding)
     counts, peak, out_spikes, potentials = run_network(weights, spikes, record=True)
     guess = int(score(counts, peak)[0].argmax())
+    spikes, counts, out_spikes, potentials = (backend.numpy(a) for a in
+                                              (spikes, counts, out_spikes, potentials))
     size = int(round(np.sqrt(darkness.size)))
 
     fig, axes = plt.subplots(1, 4, figsize=(17, 4.2),

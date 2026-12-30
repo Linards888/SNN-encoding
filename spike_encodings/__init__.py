@@ -17,8 +17,7 @@ To add an encoding: copy one of these files, change it, and add it to the
 list below.
 """
 
-import numpy as np
-
+import backend
 from . import burst, delta, direct, phase, population, rank, rate, regular, ttfs
 from .common import Encoding, intensities
 
@@ -27,8 +26,15 @@ ENCODINGS = {m.ENCODING.name: m.ENCODING for m in
 
 
 def encode(darkness, steps, rng, name):
-    """Turn darkness values into input spikes shaped (steps, pictures, inputs)."""
-    return ENCODINGS[name].encode(np.atleast_2d(darkness), steps, rng)
+    """Turn darkness values into input spikes shaped (steps, pictures, inputs).
+
+    darkness: NumPy array or tensor. rng: a NumPy or torch random generator.
+    The spikes come back as a tensor on backend.DEVICE (the GPU when there is one).
+    """
+    d = backend.tensor(darkness)
+    if d.dim() == 1:
+        d = d[None]
+    return ENCODINGS[name].encode(d, steps, backend.generator(rng))
 
 
 def pixel_view(name, weights):

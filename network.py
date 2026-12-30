@@ -8,8 +8,9 @@ The answer is the neuron that fired the most spikes. A tie (common with
 one-spike encodings) goes to the neuron whose potential got highest.
 """
 
-import numpy as np
+import torch
 
+import backend
 import settings
 from spike_encodings import encode
 
@@ -17,45 +18,54 @@ from spike_encodings import encode
 def run_network(weights, spikes, record=False):
     """Simulate the output neurons.
 
-    weights: (outputs, inputs). spikes: (steps, pictures, inputs).
+    weights: (outputs, inputs). spikes: (steps, pictures, inputs). Either can
+    be a NumPy array or a tensor; the work runs on backend.DEVICE.
+    Several networks at once: weights (copies, outputs, inputs) and spikes
+    (steps, copies, pictures, inputs) give counts (copies, pictures, outputs).
     Returns spike counts (pictures, outputs) and the highest potential each
     neuron reached, plus the output spikes and potentials over time when
-    record=True.
+    record=True, all as tensors.
     """
-    steps, batch, _ = spikes.shape
-    v = np.zeros((batch, weights.shape[0]))
-    counts = np.zeros_like(v)
-    peak = np.full_like(v, -np.inf)
-    out_spikes, potentials = [], []
-    for t in range(steps):
-        v = v * settings.DECAY + spikes[t] @ weights.T     # leak, then add input
-        np.maximum(peak, v, out=peak)
+    weights, spikes = backend.tensor(weights), backend.tensor(spikes)
+    # the input never depends on the outputs, so the current every input
+    # brings in can be worked out for all steps at once: one big multiply
+    current = spikes @ weights.transpose(-1, -2)          # (steps, [copies,] pictures, outputs)
+    v = torch.zeros_like(current[0])
+    potentials, out_spikes = [], []
+    # as few operations per step as possible: on a GPU every operation has a
+    # fixed start-up cost, which is bigger than the work for these small arrays
+    for t in range(len(current)):
+        v = torch.add(current[t], v, alpha=settings.DECAY)    # leak, then add input
         fired = v >= settings.THRESHOLD
-        counts += fired
-        if record:
-            potentials.append(v.copy())
-            out_spikes.append(fired.copy())
-        v[fired] = 0.0                                     # reset neurons that fired
+        potentials.append(v)
+        out_spikes.append(fired)
+        v = v.masked_fill(fired, 0.0)                      # reset neurons that fired
+    potentials, out_spikes = torch.stack(potentials), torch.stack(out_spikes)
+    counts = out_spikes.sum(dim=0, dtype=current.dtype)
+    peak = potentials.amax(dim=0)                          # highest potential each neuron reached
     if record:
-        return counts, peak, np.array(out_spikes), np.array(potentials)
+        return counts, peak, out_spikes, potentials
     return counts, peak
 
 
 def score(counts, peak):
     """Most spikes wins; ties go to the neuron whose potential got highest."""
-    return counts + 0.5 * np.tanh(peak / settings.THRESHOLD)
+    return counts + 0.5 * torch.tanh(peak / settings.THRESHOLD)
 
 
 def predict(weights, darkness, steps, rng, encoding):
-    """Guess the shape of each picture. Returns (guesses, spike counts)."""
-    darkness = np.atleast_2d(darkness)
-    counts = np.zeros((len(darkness), weights.shape[0]))
-    scores = np.zeros_like(counts)
+    """Guess the shape of each picture. Returns (guesses, spike counts) as NumPy arrays."""
+    weights, darkness = backend.tensor(weights), backend.tensor(darkness)
+    if darkness.dim() == 1:
+        darkness = darkness[None]
+    gen = backend.generator(rng)
+    counts = torch.zeros((len(darkness), weights.shape[0]), device=backend.DEVICE)
+    scores = torch.zeros_like(counts)
     for start in range(0, len(darkness), settings.CHUNK):
         part = slice(start, start + settings.CHUNK)
-        c, peak = run_network(weights, encode(darkness[part], steps, rng, encoding))
+        c, peak = run_network(weights, encode(darkness[part], steps, gen, encoding))
         counts[part], scores[part] = c, score(c, peak)
-    return scores.argmax(axis=1), counts
+    return backend.numpy(scores.argmax(dim=1)), backend.numpy(counts)
 
 
 def accuracy(weights, pictures, labels, steps, rng, encoding):

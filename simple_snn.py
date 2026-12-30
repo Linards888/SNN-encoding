@@ -41,7 +41,13 @@ try:
     import numpy as np
 except ImportError:
     sys.exit("NumPy is not installed for this Python. Run:  sudo dnf install python3-numpy")
+try:
+    import torch  # noqa: F401  (used through backend.py)
+except ImportError:
+    sys.exit("PyTorch is not installed for this Python. See https://pytorch.org/get-started/locally/\n"
+             "(pick the CUDA version to use an NVIDIA graphics card, or CPU without one)")
 
+import backend
 import report
 import results
 import settings
@@ -118,7 +124,8 @@ def ask_settings(args):
     report.show([[("→ ", "dim"), (f"{networks} networks", "bold"),
                   (f" ({len(ENCODINGS)} encodings × {args.copies} cop{'ies' if args.copies > 1 else 'y'})", "dim"), ("  ·  ", "dim"),
                   ("until you press q" if not args.epochs else
-                   f"{args.epochs} epoch{'s' if args.epochs > 1 else ''}", "bold")], []])
+                   f"{args.epochs} epoch{'s' if args.epochs > 1 else ''}", "bold"),
+                  ("  ·  on the ", "dim"), (backend.describe(), "bold")], []])
 
 
 def learn(args, master, train_xy, test_xy):
